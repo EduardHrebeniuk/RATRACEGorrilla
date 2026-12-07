@@ -5,6 +5,10 @@
 -- Запускати ПІСЛЯ 01_schema.sql: SQL Editor → вставити весь файл → Run.
 -- Можна запускати повторно.
 --
+-- САЙТ ЗАКРИТИЙ: гість (anon) не бачить жодних даних. Гостю доступні лише
+-- реєстрація/вхід, перевірка ніку й контрольної відповіді, а Google-таблиці —
+-- sync_leaderboard з секретним токеном.
+--
 -- Принцип захисту (три рівні):
 --   1) RLS — які РЯДКИ людина бачить і змінює (свій забіг / усі для адміна);
 --   2) доступ до КОЛОНОК — через API можна міняти лише ігрові поля,
@@ -18,6 +22,7 @@
 -- ---------------------------------------------------------------------
 alter table public.profiles enable row level security;
 alter table public.runs     enable row level security;
+alter table public.settings enable row level security;  -- без правил = ніхто через API
 
 
 -- ---------------------------------------------------------------------
@@ -25,20 +30,20 @@ alter table public.runs     enable row level security;
 -- ---------------------------------------------------------------------
 grant usage on schema public to anon, authenticated;
 
-revoke all on public.profiles, public.runs, public.public_leaderboard from anon, authenticated;
+revoke all on public.profiles, public.runs, public.public_leaderboard, public.settings from anon, authenticated;
 
 -- profiles: читати (RLS обмежить до свого / адміну всі), міняти тільки нік
 grant select on public.profiles to authenticated;
 grant update (nickname) on public.profiles to authenticated;
 
--- runs: читати всім (RLS ховає приховані), міняти тільки ігрові поля
-grant select on public.runs to anon, authenticated;
+-- runs: читати тільки тим, хто увійшов (RLS ховає приховані), міняти тільки ігрові поля
+grant select on public.runs to authenticated;
 grant update (player_name, kills, skills, outposts,
               surv_years, surv_months, surv_days, stream_url, notes)
   on public.runs to authenticated;
 
--- загальна таблиця: читати всім, зокрема Google-таблиці стрімера
-grant select on public.public_leaderboard to anon, authenticated;
+-- загальна таблиця: тільки для тих, хто увійшов
+grant select on public.public_leaderboard to authenticated;
 
 -- Функції: спершу заборонити всі, далі дозволити потрібні
 revoke execute on all functions in schema public from public, anon, authenticated;
@@ -49,7 +54,7 @@ grant execute on function
   public.progress_pct(integer, integer, integer),
   public.uk_plural(integer, text, text, text), public.survival_text(integer, integer, integer),
   public.my_role(), public.is_admin(), public.is_active_user()
-  to anon, authenticated;
+  to authenticated;
 
 
 -- ---------------------------------------------------------------------
@@ -70,8 +75,9 @@ create policy profiles_update_own on public.profiles
 
 -- runs ----------------------------------------------------------------
 drop policy if exists runs_select on public.runs;
+drop policy if exists runs_select_auth on public.runs;
 create policy runs_select on public.runs
-  for select to anon, authenticated
+  for select to authenticated
   using (not is_hidden
          or user_id = (select auth.uid())
          or (select public.is_admin()));
@@ -94,6 +100,9 @@ create policy runs_update on public.runs
 -- ---------------------------------------------------------------------
 -- 4. Дії гравця
 -- ---------------------------------------------------------------------
+
+-- Чи правильна відповідь на контрольне питання (для форми реєстрації)
+-- (сама перевірка при створенні акаунта — у тригері handle_new_user)
 
 -- Чи вільний нік (для форми реєстрації, доступно й гостям)
 create or replace function public.nickname_available(p_nick text)
@@ -223,13 +232,15 @@ end $$;
 
 -- Дозволи на виклик
 revoke execute on function
-  public.nickname_available(text), public.start_run(), public.rip_run(),
+  public.nickname_available(text), public.signup_answer_ok(text), public.sync_leaderboard(text),
+  public.start_run(), public.rip_run(),
   public.admin_list_users(), public.admin_set_banned(uuid, boolean),
   public.admin_set_role(uuid, text), public.admin_set_streamer(uuid, boolean),
   public.admin_set_hidden(uuid, boolean), public.admin_link_run(uuid, uuid)
   from public, anon, authenticated;
 
-grant execute on function public.nickname_available(text) to anon, authenticated;
+grant execute on function public.nickname_available(text), public.signup_answer_ok(text),
+  public.sync_leaderboard(text) to anon, authenticated;
 grant execute on function
   public.start_run(), public.rip_run(),
   public.admin_list_users(), public.admin_set_banned(uuid, boolean),

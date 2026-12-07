@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>RatRace Tracker — гравець</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐀</text></svg>">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/ui.js"></script>
+</head>
+<body>
+<main id="main">
+  <p class="muted">Завантаження…</p>
+</main>
+
+<script>
+const h = RR.h;
+const main = document.getElementById('main');
+
+function render(run, others) {
+  const skills = new Set(run.skills || []);
+  const maxed = RR.skillsMaxed(run);
+  const done = RR.outpostsDone(run.outposts);
+  const pct = RR.progress(run.kills, maxed, done);
+  document.title = 'RatRace Tracker — ' + run.player_name;
+
+  const title = h('h1', {}, run.player_name);
+  if (run.is_streamer) title.append(h('span', { class: 'tag stream', text: 'стрімер' }));
+  if (run.status === 'dead') title.append(h('span', { class: 'tag rip', text: 'Rip' }));
+
+  const url = RR.safeUrl(run.stream_url);
+  const parts = [
+    h('p', {}, h('a', { href: 'index.html', text: '← До таблиці' })),
+    title,
+    h('p', { class: 'muted small' },
+      'Оновлено ' + RR.timeAgo(run.updated_at),
+      run.died_at && run.status === 'dead' ? ' · помер ' + new Date(run.died_at).toLocaleDateString('uk-UA') : ''),
+    url ? h('p', {}, '📺 ', h('a', { href: url, target: '_blank', rel: 'noopener noreferrer nofollow', text: url })) : null,
+    h('div', { class: 'card' }, RR.bar(pct)),
+    h('div', { class: 'stats' },
+      stat(RR.fmtInt(run.kills), 'вбито зомбі з 1 000 000'),
+      stat(maxed + ' / 35', 'навичок на 10 рівні'),
+      stat(done + ' / 13', 'аванпостів облаштовано'),
+      stat(RR.survivalText(run.surv_years, run.surv_months, run.surv_days), 'час виживання')),
+  ];
+
+  // Навички
+  parts.push(h('h2', { text: 'Навички' }));
+  if (!skills.size && run.skills_count > 0) {
+    parts.push(h('div', { class: 'note', text: 'Імпортовано з Google-таблиці: відома лише кількість навичок (' + run.skills_count + '). Конкретні навички гравець відмітить після реєстрації.' }));
+  }
+  parts.push(h('div', { class: 'skill-groups' }, RR.SKILL_GROUPS.map((g) => {
+    const n = g.skills.filter(([k]) => skills.has(k)).length;
+    return h('div', { class: 'card skill-group' },
+      h('h3', { text: g.name + ' · ' + n + '/' + g.skills.length }),
+      g.skills.map(([k, en, ua]) => h('div', { class: 'skill' + (skills.has(k) ? ' done' : '') },
+        h('span', { class: 'mark', text: skills.has(k) ? '✅' : '⬜' }),
+        h('span', { text: en }), h('span', { class: 'ua', text: ua }))));
+  })));
+
+  // Аванпости
+  parts.push(h('h2', { text: 'Аванпости' }));
+  parts.push(h('div', { class: 'outposts' }, RR.OUTPOSTS.map(([k, name]) => {
+    const o = (run.outposts || {})[k] || {};
+    const ok = RR.outpostDone(o);
+    return h('div', { class: 'outpost' + (ok ? ' done' : '') },
+      h('h3', {}, (ok ? '✅ ' : '') + name),
+      RR.REQUIREMENTS.map(([rk, txt]) => h('div', { class: 'req' },
+        h('span', { class: 'mark', text: o[rk] === true ? '✔' : '·' }), h('span', { class: o[rk] === true ? '' : 'muted', text: txt }))));
+  })));
+
+  if (run.notes) {
+    parts.push(h('h2', { text: 'Нотатки' }));
+    parts.push(h('div', { class: 'card', style: 'white-space:pre-wrap', text: run.notes }));
+  }
+
+  const rest = (others || []).filter((r) => r.id !== run.id);
+  if (rest.length) {
+    parts.push(h('h2', { text: 'Інші забіги цього гравця' }));
+    parts.push(h('ul', {}, rest.map((r) => h('li', {},
+      h('a', { href: 'player.html?id=' + encodeURIComponent(r.id), text: (r.status === 'dead' ? '🪦 ' : '🟢 ') + RR.fmtInt(r.kills) + ' вбивств' }),
+      h('span', { class: 'muted small', text: ' · ' + new Date(r.created_at).toLocaleDateString('uk-UA') })))));
+  }
+  main.replaceChildren(...parts.filter(Boolean));
+}
+
+function stat(v, l) {
+  return h('div', { class: 'stat' }, h('div', { class: 'v', text: v }), h('div', { class: 'l', text: l }));
+}
+
+(async () => {
+  await RR.header('table', true);
+  RR.footer();
+  const id = RR.param('id');
+  try {
+    const run = id && /^[0-9a-f-]{36}$/i.test(id) && await RR.api.run(id);
+    if (!run) { main.replaceChildren(h('p', {}, 'Забіг не знайдено. ', h('a', { href: 'index.html', text: 'До таблиці' }))); return; }
+    const others = run.user_id ? await RR.api.runsOfUser(run.user_id) : [];
+    render(run, others);
+  } catch (e) {
+    main.replaceChildren(h('p', { text: 'Помилка: ' + RR.errText(e) }));
+  }
+})();
+</script>
+</body>
+</html>

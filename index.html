@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>RatRace Tracker — загальна таблиця</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐀</text></svg>">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/ui.js"></script>
+</head>
+<body>
+<main>
+  <h1>The Great Spiffo's Rat Race</h1>
+  <p class="muted small">Мільйон зомбі, 35 навичок на 10 рівні, 13 аванпостів. Натисни на гравця, щоб побачити деталі.</p>
+
+  <div id="status" class="muted">Завантаження…</div>
+
+  <div class="table-wrap"><table id="live" class="hidden">
+    <thead><tr id="live-head"></tr></thead>
+    <tbody></tbody>
+  </table></div>
+
+  <section id="rip-section" class="hidden">
+    <h2>🪦 Rip: мертві забіги</h2>
+    <div class="table-wrap"><table id="rip">
+      <thead><tr id="rip-head"></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+</main>
+
+<script>
+const h = RR.h;
+const COLS = [
+  { key: 'player_name', title: 'Гравець' },
+  { key: 'kills', title: 'Вбито зомбі', num: true },
+  { key: 'skills_maxed', title: 'Навички 10 рів.', num: true, sm: true },
+  { key: 'outposts_done', title: 'Аванпости', num: true, sm: true },
+  { key: 'survival_days', title: 'Час виживання', sm: true },
+  { key: 'progress_pct', title: 'Прогрес' },
+  { key: 'updated_at', title: 'Оновлено', sm: true },
+];
+let rows = [];
+let sortKey = 'progress_pct', sortDir = -1;
+
+function cmp(a, b) {
+  let x = a[sortKey], y = b[sortKey];
+  if (sortKey === 'player_name') return sortDir * String(x).localeCompare(String(y), 'uk');
+  if (sortKey === 'updated_at') { x = Date.parse(x); y = Date.parse(y); }
+  return sortDir * ((Number(x) || 0) - (Number(y) || 0));
+}
+
+function head(tr) {
+  tr.replaceChildren(...COLS.map((c) => h('th', {
+    class: 'sort' + (c.num ? ' num' : '') + (c.sm ? ' hide-sm' : ''),
+    onclick: () => { if (sortKey === c.key) sortDir = -sortDir; else { sortKey = c.key; sortDir = c.key === 'player_name' ? 1 : -1; } draw(); },
+  }, c.title, sortKey === c.key ? h('span', { class: 'arrow', text: sortDir > 0 ? ' ▲' : ' ▼' }) : null)));
+}
+
+function line(r) {
+  const name = h('td', {}, h('a', { href: 'player.html?id=' + encodeURIComponent(r.id), text: r.player_name }));
+  if (r.is_streamer) name.append(h('span', { class: 'tag stream', text: 'стрімер' }));
+  return h('tr', {
+    class: 'link' + (r.is_streamer ? ' streamer' : ''),
+    onclick: (e) => { if (e.target.tagName !== 'A') location.href = 'player.html?id=' + encodeURIComponent(r.id); },
+  },
+    name,
+    h('td', { class: 'num', text: RR.fmtInt(r.kills) }),
+    h('td', { class: 'num hide-sm', text: r.skills_maxed + ' / 35' }),
+    h('td', { class: 'num hide-sm', text: r.outposts_done + ' / 13' }),
+    h('td', { class: 'hide-sm', text: r.survival_text }),
+    h('td', {}, RR.bar(r.progress_pct)),
+    h('td', { class: 'hide-sm muted small', text: RR.timeAgo(r.updated_at), title: new Date(r.updated_at).toLocaleString('uk-UA') }),
+  );
+}
+
+function draw() {
+  const live = rows.filter((r) => r.status === 'active').sort(cmp);
+  // стрімер завжди вгорі
+  live.sort((a, b) => (b.is_streamer ? 1 : 0) - (a.is_streamer ? 1 : 0));
+  const dead = rows.filter((r) => r.status === 'dead').sort(cmp);
+
+  head(document.getElementById('live-head'));
+  head(document.getElementById('rip-head'));
+  document.querySelector('#live tbody').replaceChildren(...live.map(line));
+  document.querySelector('#rip tbody').replaceChildren(...dead.map(line));
+  document.getElementById('live').classList.toggle('hidden', !live.length);
+  document.getElementById('rip-section').classList.toggle('hidden', !dead.length);
+  const st = document.getElementById('status');
+  st.textContent = live.length ? 'Живих забігів: ' + live.length : 'Поки немає жодного живого забігу.';
+}
+
+(async () => {
+  await RR.header('table', true);
+  RR.footer();
+  try {
+    rows = await RR.api.leaderboard();
+    draw();
+  } catch (e) {
+    document.getElementById('status').textContent = 'Не вдалося завантажити таблицю: ' + RR.errText(e);
+  }
+})();
+</script>
+</body>
+</html>

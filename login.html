@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>RatRace Tracker — вхід</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐀</text></svg>">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/ui.js"></script>
+</head>
+<body>
+<main style="max-width:440px">
+  <div class="tabs">
+    <button type="button" id="tab-in" class="on">Вхід</button>
+    <button type="button" id="tab-up">Реєстрація</button>
+  </div>
+
+  <form id="form" class="card" novalidate>
+    <h1 id="title">Вхід</h1>
+    <div id="nick-box" class="hidden">
+      <label for="nick">Нікнейм (як у таблиці)</label>
+      <input type="text" id="nick" maxlength="32" autocomplete="nickname">
+      <div id="nick-hint" class="small muted">2–32 символи. Його бачитимуть усі учасники.</div>
+      <label for="streamer">Контрольне питання: нік стрімера, з яким ти граєш</label>
+      <input type="text" id="streamer" maxlength="64" autocomplete="off">
+      <div class="small muted">Сайт закритий: зареєструватися можуть лише глядачі й гравці стрімера.</div>
+    </div>
+    <label for="email">Email</label>
+    <input type="email" id="email" required autocomplete="email">
+    <label for="pass">Пароль</label>
+    <input type="password" id="pass" required minlength="6" autocomplete="current-password">
+    <div id="pass-hint" class="small muted hidden">Мінімум 6 символів.</div>
+    <div class="actions">
+      <button type="submit" class="primary" id="go">Увійти</button>
+    </div>
+    <p id="msg" class="small" role="alert" style="color:var(--danger)"></p>
+  </form>
+  <p class="small muted">Забув пароль? Напиши адміну: він скине пароль вручну.</p>
+</main>
+
+<script>
+let mode = 'in';
+const $ = (id) => document.getElementById(id);
+
+function setMode(m) {
+  mode = m;
+  $('tab-in').classList.toggle('on', m === 'in');
+  $('tab-up').classList.toggle('on', m === 'up');
+  $('nick-box').classList.toggle('hidden', m === 'in');
+  $('pass-hint').classList.toggle('hidden', m === 'in');
+  $('title').textContent = m === 'in' ? 'Вхід' : 'Реєстрація';
+  $('go').textContent = m === 'in' ? 'Увійти' : 'Зареєструватися';
+  $('pass').autocomplete = m === 'in' ? 'current-password' : 'new-password';
+  $('msg').textContent = '';
+}
+$('tab-in').onclick = () => setMode('in');
+$('tab-up').onclick = () => setMode('up');
+if (location.hash === '#signup') setMode('up');
+
+let nickTimer;
+$('nick').addEventListener('input', () => {
+  clearTimeout(nickTimer);
+  const n = $('nick').value.trim();
+  if (n.length < 2) { $('nick-hint').textContent = '2–32 символи. Його бачитимуть усі учасники.'; return; }
+  nickTimer = setTimeout(async () => {
+    try {
+      const ok = await RR.api.nicknameAvailable(n);
+      $('nick-hint').textContent = ok ? '✅ Нік вільний' : '❌ Цей нік уже зайнятий';
+    } catch (e) { /* не критично */ }
+  }, 400);
+});
+
+$('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = $('email').value.trim();
+  const pass = $('pass').value;
+  const nick = $('nick').value.trim();
+  const streamer = $('streamer').value.trim();
+  const msg = $('msg');
+  msg.textContent = '';
+  if (!email || !pass) { msg.textContent = 'Введи email і пароль'; return; }
+  $('go').disabled = true;
+  try {
+    if (mode === 'up') {
+      if (nick.length < 2 || nick.length > 32) throw new Error('Нікнейм має бути від 2 до 32 символів');
+      if (pass.length < 6) throw new Error('Пароль закороткий (мінімум 6 символів)');
+      if (!streamer) throw new Error('Дай відповідь на контрольне питання');
+      if (!(await RR.api.signupAnswerOk(streamer))) throw new Error('Неправильна відповідь на контрольне питання');
+      if (!(await RR.api.nicknameAvailable(nick))) throw new Error('Цей нік уже зайнятий');
+      const data = await RR.api.signUp(email, pass, nick, streamer);
+      if (!data.session) {
+        msg.textContent = 'Акаунт створено. Тепер увійди.';
+        setMode('in');
+        return;
+      }
+    } else {
+      await RR.api.signIn(email, pass);
+    }
+    location.href = 'my-run.html';
+  } catch (err) {
+    msg.textContent = RR.errText(err);
+  } finally {
+    $('go').disabled = false;
+  }
+});
+
+(async () => {
+  const me = await RR.header('login');
+  RR.footer();
+  if (me) location.href = 'my-run.html';
+})();
+</script>
+</body>
+</html>

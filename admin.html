@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>RatRace Tracker — адмінка</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐀</text></svg>">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/ui.js"></script>
+</head>
+<body>
+<main id="main">
+  <p class="muted">Завантаження…</p>
+</main>
+
+<script>
+const h = RR.h;
+const main = document.getElementById('main');
+const ROLE = { owner: 'owner', admin: 'адмін', user: 'гравець' };
+let me, users = [], runs = [];
+
+async function act(fn, okMsg) {
+  try {
+    await fn();
+    if (okMsg) RR.toast(okMsg);
+    await load();
+  } catch (e) {
+    RR.toast(RR.errText(e), true);
+  }
+}
+
+function usersTable() {
+  const isOwner = me.role === 'owner';
+  return h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['Нік', 'Email', 'Роль', 'Статус', 'Дії'].map((t) => h('th', { text: t })))),
+    h('tbody', {}, users.map((u) => {
+      const self = u.id === me.id;
+      const canBan = !self && u.role !== 'owner' && (u.role === 'user' || isOwner);
+      const canRole = isOwner && !self && u.role !== 'owner';
+      const name = h('td', { text: u.nickname });
+      if (self) name.append(h('span', { class: 'tag admin', text: 'це ти' }));
+      return h('tr', {},
+        name,
+        h('td', { class: 'small', text: u.email || '' }),
+        h('td', {}, h('span', { class: u.role === 'user' ? '' : 'tag admin', text: ROLE[u.role] || u.role })),
+        h('td', {}, u.is_banned ? h('span', { class: 'tag ban', text: 'забанений' }) : h('span', { class: 'muted small', text: 'активний' })),
+        h('td', {},
+          canBan ? h('button', {
+            class: 'small' + (u.is_banned ? '' : ' danger'),
+            text: u.is_banned ? 'Розбанити' : 'Забанити',
+            onclick: () => {
+              if (!u.is_banned && !confirm('Забанити ' + u.nickname + '? Гравець не зможе змінювати свої дані.')) return;
+              act(() => RR.api.setBanned(u.id, !u.is_banned), u.is_banned ? 'Розбанено' : 'Забанено');
+            },
+          }) : null, ' ',
+          canRole ? h('button', {
+            class: 'small',
+            text: u.role === 'admin' ? 'Зняти адмінку' : 'Зробити адміном',
+            onclick: () => {
+              const to = u.role === 'admin' ? 'user' : 'admin';
+              if (!confirm((to === 'admin' ? 'Видати адмінку гравцю ' : 'Зняти адмінку з ') + u.nickname + '?')) return;
+              act(() => RR.api.setRole(u.id, to), 'Роль змінено');
+            },
+          }) : null, ' ',
+          u.active_run_id ? h('a', { class: 'btn small', href: 'my-run.html?id=' + encodeURIComponent(u.active_run_id), text: 'Редагувати забіг' }) : null));
+    }))));
+}
+
+function runsTable() {
+  const byId = Object.fromEntries(users.map((u) => [u.id, u]));
+  return h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['Гравець', 'Статус', 'Прогрес', 'Акаунт', 'Стрімер', 'Прихований', ''].map((t) => h('th', { text: t })))),
+    h('tbody', {}, runs.map((r) => {
+      const pct = RR.progress(r.kills, RR.skillsMaxed(r), RR.outpostsDone(r.outposts));
+      let account;
+      if (r.user_id) {
+        account = h('td', { class: 'small', text: (byId[r.user_id] || {}).nickname || 'акаунт' });
+      } else {
+        const sel = h('select', { style: 'width:auto;min-width:120px' },
+          h('option', { value: '', text: '— обрати —' }),
+          users.map((u) => h('option', { value: u.id, text: u.nickname })));
+        account = h('td', {}, h('span', { class: 'muted small', text: 'імпорт · ' }), sel, ' ',
+          h('button', { class: 'small', text: 'Прив\'язати', onclick: () => {
+            const u = byId[sel.value];
+            if (!u) { RR.toast('Обери акаунт', true); return; }
+            if (!confirm('Прив\'язати забіг «' + r.player_name + '» до акаунта ' + u.nickname + '?\nНік у таблиці зміниться на ' + u.nickname + '.')) return;
+            act(() => RR.api.linkRun(r.id, u.id), 'Забіг прив\'язано');
+          } }));
+      }
+      return h('tr', {},
+        h('td', {}, h('a', { href: 'player.html?id=' + encodeURIComponent(r.id), text: r.player_name })),
+        h('td', {}, r.status === 'dead' ? h('span', { class: 'tag rip', text: 'Rip' }) : 'живий'),
+        h('td', { class: 'num', text: RR.fmtPct(pct) }),
+        account,
+        h('td', {}, h('input', { type: 'checkbox', checked: r.is_streamer, onchange: (e) => act(() => RR.api.setStreamer(r.id, e.target.checked), 'Збережено') })),
+        h('td', {}, h('input', { type: 'checkbox', checked: r.is_hidden, onchange: (e) => act(() => RR.api.setHidden(r.id, e.target.checked), 'Збережено') })),
+        h('td', {}, h('a', { class: 'btn small', href: 'my-run.html?id=' + encodeURIComponent(r.id), text: 'Редагувати' })));
+    }))));
+}
+
+async function load() {
+  [users, runs] = await Promise.all([RR.api.adminUsers(), RR.api.adminRuns()]);
+  // спершу живі, далі за ніком
+  runs.sort((a, b) => a.status.localeCompare(b.status) || a.player_name.localeCompare(b.player_name, 'uk'));
+  main.replaceChildren(
+    h('h1', { text: 'Адмінка' }),
+    h('p', { class: 'small muted', text: me.role === 'owner'
+      ? 'Ти owner: можеш банити будь-кого (крім себе) і видавати/знімати адмінку.'
+      : 'Ти адмін: можеш банити звичайних гравців і редагувати забіги. Ролі змінює тільки owner.' }),
+    h('h2', { text: 'Користувачі (' + users.length + ')' }),
+    usersTable(),
+    h('h2', { text: 'Забіги (' + runs.length + ')' }),
+    h('p', { class: 'small muted', text: '«Прив\'язати» — коли гравець з Google-таблиці зареєструвався: його старий забіг переходить до акаунта. «Прихований» — забіг не видно в загальній таблиці.' }),
+    runsTable());
+}
+
+(async () => {
+  me = await RR.header('admin', true);
+  RR.footer();
+  if (!me || me.is_banned || !['admin', 'owner'].includes(me.role)) {
+    main.replaceChildren(h('p', {}, 'Ця сторінка тільки для адмінів. ', h('a', { href: 'index.html', text: 'До таблиці' })));
+    return;
+  }
+  try { await load(); } catch (e) { main.replaceChildren(h('p', { text: 'Помилка: ' + RR.errText(e) })); }
+})();
+</script>
+</body>
+</html>

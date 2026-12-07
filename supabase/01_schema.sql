@@ -82,6 +82,19 @@ create unique index if not exists runs_one_active_per_user
 create index if not exists runs_user_idx on public.runs (user_id);
 
 
+-- Службові налаштування (недоступні через API, лише для функцій бази):
+--   signup_answers — правильні відповіді на контрольне питання при реєстрації
+--                    (через кому, малими літерами). Задається в SQL Editor, у репозиторій НЕ комітиться.
+--   sync_token     — секрет для Google-таблиці стрімера; генерується автоматично.
+create table if not exists public.settings (
+  key   text primary key,
+  value text not null
+);
+insert into public.settings (key, value)
+values ('sync_token', replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', ''))
+on conflict (key) do nothing;
+
+
 -- ---------------------------------------------------------------------
 -- 3. Підрахунок прогресу — ЄДИНЕ місце, де він рахується
 --    Вбивства 50% + навички 25% + аванпости 25%
@@ -159,13 +172,30 @@ $$;
 -- 5. Тригери
 -- ---------------------------------------------------------------------
 
+-- 5.0 Контрольне питання при реєстрації («нік стрімера»).
+--     Якщо відповіді в settings не задані, реєстрація закрита для всіх.
+create or replace function public.signup_answer_ok(p_answer text)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.settings s,
+           unnest(string_to_array(lower(s.value), ',')) as a
+    where s.key = 'signup_answers'
+      and btrim(a) <> ''
+      and btrim(a) = lower(btrim(coalesce(p_answer, '')))
+  )
+$$;
+
 -- 5.1 Профіль створюється автоматично при реєстрації.
---     Нік береться з даних реєстрації (options.data.nickname на сайті).
+--     Нік і відповідь на контрольне питання беруться з даних реєстрації
+--     (options.data.nickname і options.data.streamer на сайті).
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare
   v_nick text := btrim(coalesce(new.raw_user_meta_data ->> 'nickname', ''));
 begin
+  if not public.signup_answer_ok(new.raw_user_meta_data ->> 'streamer') then
+    raise exception 'Неправильна відповідь на контрольне питання';
+  end if;
   if char_length(v_nick) < 2 or char_length(v_nick) > 32 then
     v_nick := 'player_' || left(new.id::text, 8);
   end if;
@@ -239,7 +269,7 @@ create trigger profiles_guard
 
 
 -- ---------------------------------------------------------------------
--- 6. Публічна загальна таблиця (для сайту і Google-таблиці стрімера)
+-- 6. Загальна таблиця (для сайту; бачать тільки ті, хто увійшов)
 --    Без email, без прихованих забігів. security_invoker = діють правила RLS.
 -- ---------------------------------------------------------------------
 create or replace view public.public_leaderboard
@@ -262,3 +292,21 @@ select
 from public.runs r
 where not r.is_hidden
 order by r.status, r.is_streamer desc, progress_pct desc;
+
+
+-- ---------------------------------------------------------------------
+-- 7. Дані для Google-таблиці стрімера: доступ тільки з секретним sync_token
+--    (сайт закритий для гостей, тому таблиця ходить сюди з токеном)
+-- ---------------------------------------------------------------------
+create or replace function public.sync_leaderboard(p_token text)
+returns setof public.public_leaderboard
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if p_token is null or not exists (
+       select 1 from public.settings where key = 'sync_token' and value = p_token) then
+    raise exception 'Неправильний токен синхронізації';
+  end if;
+  return query
+    select * from public.public_leaderboard
+    order by status, is_streamer desc, progress_pct desc;
+end $$;

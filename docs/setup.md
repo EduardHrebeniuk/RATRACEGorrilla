@@ -31,6 +31,14 @@ SQL Editor → **New query** → відкрити на GitHub файл → кн�
 1. `supabase/01_schema.sql` — таблиці й підрахунок прогресу. Має бути **Success. No rows returned**.
 2. `supabase/02_policies.sql` — правила доступу. Теж **Success**.
 3. `supabase/03_import.sql` — поточні гравці з Google-таблиці. Унизу з'явиться таблиця з 6 гравцями, і відсотки мають збігатися з таблицею стрімера (Gorrilla 3.7246 тощо).
+4. **Контрольне питання для реєстрації** (сайт закритий: без правильної відповіді зареєструватися не можна). Варіанти відповіді пишуться через кому, регістр неважливий:
+   ```sql
+   insert into public.settings values ('signup_answers', 'відповідь1,відповідь2')
+   on conflict (key) do update set value = excluded.value;
+   ```
+   Цей рядок у репозиторій не комітимо, щоб відповідь не була видна на GitHub.
+
+> ✅ 07.12.2026 кроки 1–4 уже виконав Claude через Supabase API.
 
 Якщо Supabase покаже попередження про «destructive operation» — це через рядки `drop trigger / drop policy if exists`, вони безпечні: тисни **Run this query**.
 
@@ -53,6 +61,16 @@ github.com/EduardHrebeniuk/RATRACEGorrilla → **Settings** → **Pages** → So
 1. Зареєструватися на сайті.
 2. SQL Editor → вставити `supabase/04_make_owner.sql` → замінити `ТВІЙ_EMAIL` на свою пошту → **Run**.
 3. Не зберігати свою пошту у файлі в репозиторії.
+
+## Токен для Google-таблиці стрімера
+
+SQL Editor → `select value from public.settings where key = 'sync_token';` → скопіювати значення і передати стрімеру разом з інструкцією `docs/google-sheet-sync.md`.
+Щоб змінити токен (наприклад, якщо він потрапив не в ті руки):
+`update public.settings set value = replace(gen_random_uuid()::text,'-','') || replace(gen_random_uuid()::text,'-','') where key = 'sync_token';`
+
+## Як змінити контрольне питання
+
+`update public.settings set value = 'нова_відповідь,ще_варіант' where key = 'signup_answers';`
 
 ## Якщо гравець забув пароль
 

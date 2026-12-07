@@ -1,6 +1,7 @@
 # RatRace Tracker
 
-Трекер прогресу челенджу **The Great Spiffo's Rat Race** (Project Zomboid, Build 42) для стрімера та гравців, які проходять його паралельно.
+Трекер прогресу челенджу **The Great Spiffo's Rat Race** (Project Zomboid, Build 42) для стрімера **Gorrilla** та гравців, які проходять його паралельно.
+Сайт закритий: без входу видно лише сторінку входу й реєстрації, а при реєстрації треба відповісти на контрольне питання.
 
 **Сайт:** https://eduardhrebeniuk.github.io/RATRACEGorrilla/ *(запрацює після ввімкнення GitHub Pages)*
 
@@ -15,12 +16,13 @@
 ## Стан
 
 - [x] База даних у Supabase: таблиці, правила доступу, 6 імпортованих гравців
-- [ ] Сайт: загальна таблиця, сторінка гравця, вхід, «Мій забіг», адмін-панель
-- [ ] Синхронізація з Google-таблицею стрімера
+- [x] Сайт (закритий, тільки для зареєстрованих): загальна таблиця, сторінка гравця, вхід, «Мій забіг», адмін-панель
+- [x] Скрипт синхронізації з Google-таблицею (`google-sheets/sync.gs`)
 
 ## Документи
 
 - [docs/setup.md](docs/setup.md) — покроковий запуск (Supabase, GitHub Pages)
+- [docs/google-sheet-sync.md](docs/google-sheet-sync.md) — як підключити Google-таблицю стрімера
 - [CLAUDE.md](CLAUDE.md) — повний бриф проєкту
 
 Стек: GitHub Pages + Supabase Free + Google Apps Script. Без витрат, без збірки.

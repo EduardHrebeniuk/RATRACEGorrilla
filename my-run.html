@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>RatRace Tracker — мій забіг</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐀</text></svg>">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/ui.js"></script>
+</head>
+<body>
+<main id="main">
+  <p class="muted">Завантаження…</p>
+</main>
+
+<script>
+const h = RR.h;
+const main = document.getElementById('main');
+let run = null;        // забіг, який редагуємо
+let adminMode = false; // адмін редагує чужий забіг
+let dirty = false;
+
+function intIn(id, value, min, max) {
+  return h('input', { type: 'number', id, min, max, step: 1, inputmode: 'numeric', value: String(value ?? 0), oninput: changed });
+}
+
+function changed() {
+  dirty = true;
+  updatePreview();
+}
+
+function collect() {
+  const num = (id, max) => {
+    const v = Math.floor(Number(document.getElementById(id).value) || 0);
+    return Math.min(Math.max(v, 0), max);
+  };
+  const skills = [...document.querySelectorAll('input[data-skill]:checked')].map((i) => i.dataset.skill);
+  const outposts = {};
+  for (const [k] of RR.OUTPOSTS) {
+    const o = {};
+    let any = false;
+    for (const [rk] of RR.REQUIREMENTS) {
+      o[rk] = document.querySelector(`input[data-op="${k}"][data-req="${rk}"]`).checked;
+      any = any || o[rk];
+    }
+    if (any) outposts[k] = o;
+  }
+  const url = document.getElementById('stream').value.trim();
+  const notes = document.getElementById('notes').value.trim();
+  return {
+    kills: num('kills', 100000000),
+    skills, outposts,
+    surv_years: num('sy', 99), surv_months: num('sm', 11), surv_days: num('sd', 31),
+    stream_url: url || null,
+    notes: notes || null,
+  };
+}
+
+function updatePreview() {
+  const d = collect();
+  const maxed = d.skills.length ? d.skills.length : (run.skills_count || 0);
+  const done = RR.outpostsDone(d.outposts);
+  document.getElementById('preview').replaceChildren(RR.bar(RR.progress(d.kills, maxed, done)));
+  document.getElementById('skill-count').textContent = d.skills.length + ' / 35';
+  document.getElementById('op-count').textContent = done + ' / 13';
+  for (const [k] of RR.OUTPOSTS) {
+    document.getElementById('op-' + k).classList.toggle('done', RR.outpostDone(d.outposts[k]));
+  }
+  for (const box of document.querySelectorAll('input[data-skill]')) {
+    box.closest('.skill').classList.toggle('done', box.checked);
+  }
+}
+
+async function save() {
+  const btn = document.getElementById('save');
+  const d = collect();
+  if (d.stream_url && !RR.safeUrl(d.stream_url)) { RR.toast('Посилання на стрім має починатися з https://', true); return; }
+  btn.disabled = true;
+  try {
+    await RR.api.saveRun(run.id, d);
+    dirty = false;
+    RR.toast('✅ Збережено');
+    document.getElementById('saved-at').textContent = 'Збережено щойно';
+  } catch (e) {
+    RR.toast(RR.errText(e), true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function rip() {
+  if (dirty && confirm('Є незбережені зміни. Зберегти їх перед Rip?')) await save();
+  if (!confirm('Персонаж помер?\n\nПоточний забіг піде в блок «Rip», і почнеться новий, порожній. Скасувати це не можна.')) return;
+  try {
+    await RR.api.ripRun();
+    RR.toast('🪦 Забіг перенесено в Rip. Удачі в новому!');
+    setTimeout(() => location.reload(), 900);
+  } catch (e) {
+    RR.toast(RR.errText(e), true);
+  }
+}
+
+function renderForm(me) {
+  const skills = new Set(run.skills || []);
+  const parts = [];
+
+  const title = h('h1', {}, adminMode ? 'Редагування: ' + run.player_name : 'Мій забіг');
+  if (run.status === 'dead') title.append(h('span', { class: 'tag rip', text: 'Rip' }));
+  parts.push(title);
+  parts.push(h('p', { class: 'small muted' },
+    h('a', { href: 'player.html?id=' + encodeURIComponent(run.id), text: 'Як бачать інші' }),
+    ' · ', h('span', { id: 'saved-at', text: 'Оновлено ' + RR.timeAgo(run.updated_at) })));
+
+  if (adminMode) parts.push(h('div', { class: 'note', text: 'Ти редагуєш чужий забіг як адмін.' }));
+  if (!skills.size && run.skills_count > 0) {
+    parts.push(h('div', { class: 'note', text: 'Забіг імпортовано з Google-таблиці: там було ' + RR.plural(run.skills_count, 'навичка', 'навички', 'навичок') + ' на 10 рівні. Відміть конкретні навички нижче, і після збереження рахуватимуться саме вони.' }));
+  }
+
+  parts.push(h('div', { class: 'card' }, h('div', { id: 'preview' })));
+
+  // Основне
+  parts.push(h('div', { class: 'card' },
+    h('label', { for: 'kills', text: 'Вбито зомбі' }),
+    intIn('kills', run.kills, 0, 100000000),
+    h('label', { text: 'Час виживання' }),
+    h('div', { class: 'row' },
+      h('div', {}, h('div', { class: 'small muted', text: 'Роки' }), intIn('sy', run.surv_years, 0, 99)),
+      h('div', {}, h('div', { class: 'small muted', text: 'Місяці' }), intIn('sm', run.surv_months, 0, 11)),
+      h('div', {}, h('div', { class: 'small muted', text: 'Дні' }), intIn('sd', run.surv_days, 0, 31))),
+    h('label', { for: 'stream', text: 'Посилання на стрім (необов\'язково)' }),
+    h('input', { type: 'url', id: 'stream', placeholder: 'https://twitch.tv/…', maxlength: 300, value: run.stream_url || '', oninput: () => { dirty = true; } }),
+    h('label', { for: 'notes', text: 'Нотатки (необов\'язково)' }),
+    h('textarea', { id: 'notes', maxlength: 2000, oninput: () => { dirty = true; } }, run.notes || '')));
+
+  // Навички
+  parts.push(h('h2', {}, 'Навички на 10 рівні · ', h('span', { id: 'skill-count' })));
+  parts.push(h('div', { class: 'skill-groups' }, RR.SKILL_GROUPS.map((g) =>
+    h('div', { class: 'card skill-group' },
+      h('h3', { text: g.name }),
+      g.skills.map(([k, en, ua]) => h('label', { class: 'skill' },
+        h('input', { type: 'checkbox', 'data-skill': k, checked: skills.has(k), onchange: changed }),
+        h('span', { text: en }), h('span', { class: 'ua', text: ua })))))));
+
+  // Аванпости
+  parts.push(h('h2', {}, 'Аванпости · ', h('span', { id: 'op-count' })));
+  parts.push(h('p', { class: 'small muted', text: 'Аванпост зараховується, тільки коли відмічені всі 5 вимог.' }));
+  parts.push(h('div', { class: 'outposts' }, RR.OUTPOSTS.map(([k, name]) => {
+    const o = (run.outposts || {})[k] || {};
+    return h('div', { class: 'outpost', id: 'op-' + k },
+      h('h3', { text: name }),
+      RR.REQUIREMENTS.map(([rk, txt]) => h('label', { class: 'req' },
+        h('input', { type: 'checkbox', 'data-op': k, 'data-req': rk, checked: o[rk] === true, onchange: changed }),
+        h('span', { text: txt }))));
+  })));
+
+  // Кнопки
+  const bar = h('div', { class: 'sticky-save' },
+    h('button', { type: 'button', class: 'primary', id: 'save', onclick: save, text: '💾 Зберегти' }));
+  if (!adminMode && run.status === 'active') {
+    bar.append(h('button', { type: 'button', class: 'danger', onclick: rip, text: '🪦 Персонаж помер (Rip)' }));
+  }
+  parts.push(bar);
+
+  main.replaceChildren(...parts);
+  updatePreview();
+}
+
+window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+(async () => {
+  const me = await RR.header('my', true);
+  RR.footer();
+  if (!me) {
+    main.replaceChildren(h('div', { class: 'card' },
+      h('p', { text: 'Щоб вести свій забіг, увійди або зареєструйся.' }),
+      h('a', { class: 'btn primary', href: 'login.html', text: 'Вхід / Реєстрація' })));
+    return;
+  }
+  if (me.is_banned) {
+    main.replaceChildren(h('div', { class: 'note', text: '⛔ Твій акаунт заблоковано. Ти можеш дивитися таблицю, але не можеш змінювати дані. Звернись до адміна.' }));
+    return;
+  }
+  try {
+    const id = RR.param('id');
+    const isAdmin = ['admin', 'owner'].includes(me.role);
+    if (id && isAdmin) {
+      run = await RR.api.run(id);
+      if (!run) throw new Error('Забіг не знайдено');
+      adminMode = run.user_id !== me.id;
+    } else {
+      run = await RR.api.myActiveRun(me.id);
+    }
+    if (!run) {
+      main.replaceChildren(h('div', { class: 'card' },
+        h('h1', { text: 'Мій забіг' }),
+        h('p', { text: 'У тебе ще немає активного забігу. Якщо ти вже був у Google-таблиці стрімера, попроси адміна прив\'язати твій старий забіг до акаунта, тоді прогрес не загубиться.' }),
+        h('button', { class: 'primary', text: '▶ Почати новий забіг', onclick: async () => {
+          try { await RR.api.startRun(); location.reload(); } catch (e) { RR.toast(RR.errText(e), true); }
+        } })));
+      return;
+    }
+    renderForm(me);
+  } catch (e) {
+    main.replaceChildren(h('p', { text: 'Помилка: ' + RR.errText(e) }));
+  }
+})();
+</script>
+</body>
+</html>
