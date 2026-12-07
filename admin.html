@@ -22,7 +22,67 @@
 const h = RR.h;
 const main = document.getElementById('main');
 const ROLE = { owner: 'owner', admin: 'адмін', user: 'гравець' };
-let me, users = [], runs = [];
+let me, users = [], runs = [], settings = {};
+
+// Що змінилося: підтверджені дані → надіслані на перевірку
+function diffList(r) {
+  const p = Object.assign({}, r, r.pending);
+  const oldS = RR.skillsMaxed(r), newS = RR.skillsMaxed(p);
+  const oldO = RR.outpostsEff(r.outposts, r.outposts_count), newO = RR.outpostsEff(p.outposts, r.outposts_count);
+  const rows = [
+    ['Вбивства', RR.fmtInt(r.kills), RR.fmtInt(p.kills)],
+    ['Навички', oldS + ' / 35', newS + ' / 35'],
+    ['Аванпости', oldO + ' / 13', newO + ' / 13'],
+    ['Час виживання', RR.survivalText(r.surv_years, r.surv_months, r.surv_days), RR.survivalText(p.surv_years, p.surv_months, p.surv_days)],
+    ['Прогрес', RR.fmtPct(RR.runProgress(r)), RR.fmtPct(RR.runProgress(p))],
+  ];
+  const added = (p.skills || []).filter((k) => !(r.skills || []).includes(k));
+  const removed = (r.skills || []).filter((k) => !(p.skills || []).includes(k));
+  const name = (k) => { for (const g of RR.SKILL_GROUPS) for (const s of g.skills) if (s[0] === k) return s[1]; return k; };
+  return h('div', { class: 'small' },
+    rows.map(([l, a, b]) => h('div', { style: a === b ? 'color:var(--muted)' : '' },
+      l + ': ', a === b ? h('span', { text: a }) : [h('s', { text: a }), ' → ', h('b', { text: b })])),
+    added.length ? h('div', { text: '+ навички: ' + added.map(name).join(', ') }) : null,
+    removed.length ? h('div', { text: '− навички: ' + removed.map(name).join(', ') }) : null);
+}
+
+function pendingSection() {
+  const list = runs.filter((r) => r.pending).sort((a, b) => Date.parse(a.pending_at) - Date.parse(b.pending_at));
+  const wrap = [h('h2', { text: '📥 На перевірці (' + list.length + ')' })];
+  if (!list.length) {
+    wrap.push(h('p', { class: 'muted small', text: 'Нових даних на перевірку немає.' }));
+    return wrap;
+  }
+  wrap.push(h('p', { class: 'small muted', text: 'Звір дані зі скриншотами гравця (Google Диск або особисті повідомлення). «Затвердити» публікує їх у таблиці. «Редагувати» дозволяє виправити дані перед затвердженням.' }));
+  wrap.push(h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['Гравець', 'Що змінилося', 'Надіслано', 'Дії'].map((t) => h('th', { text: t })))),
+    h('tbody', {}, list.map((r) => h('tr', {},
+      h('td', {}, h('a', { href: 'player.html?id=' + encodeURIComponent(r.id), text: r.player_name }),
+        r.status === 'dead' ? h('span', { class: 'tag rip', text: 'Rip' }) : null),
+      h('td', { style: 'white-space:normal' }, diffList(r)),
+      h('td', { class: 'small muted', text: RR.timeAgo(r.pending_at) }),
+      h('td', {},
+        h('button', { class: 'small primary', text: '✅ Затвердити', onclick: () => act(() => RR.api.approve(r.id), 'Затверджено й опубліковано') }), ' ',
+        h('button', { class: 'small danger', text: '❌ Відхилити', onclick: () => {
+          const note = prompt('Причина відхилення (гравець її побачить):', 'Немає скриншотів');
+          if (note === null) return;
+          act(() => RR.api.reject(r.id, note), 'Відхилено');
+        } }), ' ',
+        h('a', { class: 'btn small', href: 'my-run.html?id=' + encodeURIComponent(r.id), text: 'Редагувати' }))))))));
+  return wrap;
+}
+
+function settingsSection() {
+  const inp = h('input', { type: 'url', id: 'shots-url', placeholder: 'https://drive.google.com/…', value: settings.screenshots_url || '' });
+  return [
+    h('h2', { text: '⚙️ Налаштування' }),
+    h('div', { class: 'card' },
+      h('label', { for: 'shots-url', text: 'Куди гравці надсилають скриншоти (Google Диск або Google Форма)' }),
+      inp,
+      h('p', { class: 'small muted', text: 'Це посилання відкриває кнопка «📁 Відкрити Google Диск» на сторінці «Мій забіг». Якщо поле порожнє, гравцям буде лише підказка надсилати скриншоти стрімеру в особисті.' }),
+      h('button', { class: 'small', text: 'Зберегти посилання', onclick: () => act(() => RR.api.setSetting('screenshots_url', inp.value), 'Посилання збережено') })),
+  ];
+}
 
 async function act(fn, okMsg) {
   try {
@@ -76,7 +136,7 @@ function runsTable() {
   return h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, ['Гравець', 'Статус', 'Прогрес', 'Акаунт', 'Стрімер', 'Прихований', ''].map((t) => h('th', { text: t })))),
     h('tbody', {}, runs.map((r) => {
-      const pct = RR.progress(r.kills, RR.skillsMaxed(r), RR.outpostsDone(r.outposts));
+      const pct = RR.runProgress(r);
       let account;
       if (r.user_id) {
         account = h('td', { class: 'small', text: (byId[r.user_id] || {}).nickname || 'акаунт' });
@@ -93,7 +153,8 @@ function runsTable() {
           } }));
       }
       return h('tr', {},
-        h('td', {}, h('a', { href: 'player.html?id=' + encodeURIComponent(r.id), text: r.player_name })),
+        h('td', {}, h('a', { href: 'player.html?id=' + encodeURIComponent(r.id), text: r.player_name }),
+          r.pending ? h('span', { class: 'tag ban', title: 'Є дані на перевірці', text: '⏳' }) : null),
         h('td', {}, r.status === 'dead' ? h('span', { class: 'tag rip', text: 'Rip' }) : 'живий'),
         h('td', { class: 'num', text: RR.fmtPct(pct) }),
         account,
@@ -104,7 +165,7 @@ function runsTable() {
 }
 
 async function load() {
-  [users, runs] = await Promise.all([RR.api.adminUsers(), RR.api.adminRuns()]);
+  [users, runs, settings] = await Promise.all([RR.api.adminUsers(), RR.api.adminRuns(), RR.api.siteSettings()]);
   // спершу живі, далі за ніком
   runs.sort((a, b) => a.status.localeCompare(b.status) || a.player_name.localeCompare(b.player_name, 'uk'));
   main.replaceChildren(
@@ -112,11 +173,13 @@ async function load() {
     h('p', { class: 'small muted', text: me.role === 'owner'
       ? 'Ти owner: можеш банити будь-кого (крім себе) і видавати/знімати адмінку.'
       : 'Ти адмін: можеш банити звичайних гравців і редагувати забіги. Ролі змінює тільки owner.' }),
+    ...pendingSection(),
     h('h2', { text: 'Користувачі (' + users.length + ')' }),
     usersTable(),
     h('h2', { text: 'Забіги (' + runs.length + ')' }),
     h('p', { class: 'small muted', text: '«Прив\'язати» — коли гравець з Google-таблиці зареєструвався: його старий забіг переходить до акаунта. «Прихований» — забіг не видно в загальній таблиці.' }),
-    runsTable());
+    runsTable(),
+    ...settingsSection());
 }
 
 (async () => {

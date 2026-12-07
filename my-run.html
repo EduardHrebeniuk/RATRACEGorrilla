@@ -23,6 +23,8 @@ const h = RR.h;
 const main = document.getElementById('main');
 let run = null;        // забіг, який редагуємо
 let adminMode = false; // адмін редагує чужий забіг
+let isAdmin = false;   // адмін: збереження публікується одразу
+let settings = {};     // посилання для скриншотів тощо
 let dirty = false;
 
 function intIn(id, value, min, max) {
@@ -64,7 +66,7 @@ function collect() {
 function updatePreview() {
   const d = collect();
   const maxed = d.skills.length ? d.skills.length : (run.skills_count || 0);
-  const done = RR.outpostsDone(d.outposts);
+  const done = RR.outpostsEff(d.outposts, run.outposts_count);
   document.getElementById('preview').replaceChildren(RR.bar(RR.progress(d.kills, maxed, done)));
   document.getElementById('skill-count').textContent = d.skills.length + ' / 35';
   document.getElementById('op-count').textContent = done + ' / 13';
@@ -82,9 +84,19 @@ async function save() {
   if (d.stream_url && !RR.safeUrl(d.stream_url)) { RR.toast('Посилання на стрім має починатися з https://', true); return; }
   btn.disabled = true;
   try {
-    await RR.api.saveRun(run.id, d);
+    const res = await RR.api.submitRun(run.id, d);
     dirty = false;
-    RR.toast('✅ Збережено');
+    const status = document.getElementById('review-status');
+    if (res === 'published') {
+      RR.toast('✅ Збережено й опубліковано');
+      status.replaceChildren();
+    } else if (res === 'unchanged') {
+      RR.toast('Змін в ігрових даних немає. Посилання й нотатки збережено.');
+      status.replaceChildren();
+    } else {
+      RR.toast('📤 Надіслано на перевірку адміну');
+      status.replaceChildren(pendingNote(new Date().toISOString()));
+    }
     document.getElementById('saved-at').textContent = 'Збережено щойно';
   } catch (e) {
     RR.toast(RR.errText(e), true);
@@ -105,8 +117,26 @@ async function rip() {
   }
 }
 
+function pendingNote(at) {
+  return h('div', { class: 'note' }, '⏳ ', h('b', { text: 'На перевірці' }), ' (надіслано ' + RR.timeAgo(at) + '). ',
+    'У загальній таблиці поки старі дані: вони оновляться, коли адмін підтвердить. Надішли скриншоти (кнопка внизу), щоб перевірка пройшла швидше. Можеш і далі змінювати дані, тоді на перевірку піде нова версія.');
+}
+
+function screenshotsCard() {
+  const url = RR.safeUrl(settings.screenshots_url);
+  return h('div', { class: 'card' },
+    h('h2', { style: 'margin-top:0', text: '📸 Скриншоти для перевірки' }),
+    url ? h('p', {}, h('a', { class: 'btn primary', href: url, target: '_blank', rel: 'noopener noreferrer', text: '📁 Відкрити Google Диск' })) : null,
+    h('p', { class: 'small', text: url
+      ? 'Відправте сюди скріншоти зі свого рану. Або надішліть свої скріншоти стрімеру в особисті повідомлення.'
+      : 'Надішліть скріншоти зі свого рану стрімеру в особисті повідомлення.' }),
+    h('p', { class: 'small muted', text: 'На скриншотах мають бути видно кількість вбивств, навички й час виживання (вкладки персонажа в грі).' }));
+}
+
 function renderForm(me) {
-  const skills = new Set(run.skills || []);
+  // у формі — дані, надіслані на перевірку (якщо є), інакше підтверджені
+  const src = run.pending ? Object.assign({}, run, run.pending) : run;
+  const skills = new Set(src.skills || []);
   const parts = [];
 
   const title = h('h1', {}, adminMode ? 'Редагування: ' + run.player_name : 'Мій забіг');
@@ -116,9 +146,24 @@ function renderForm(me) {
     h('a', { href: 'player.html?id=' + encodeURIComponent(run.id), text: 'Як бачать інші' }),
     ' · ', h('span', { id: 'saved-at', text: 'Оновлено ' + RR.timeAgo(run.updated_at) })));
 
-  if (adminMode) parts.push(h('div', { class: 'note', text: 'Ти редагуєш чужий забіг як адмін.' }));
+  if (adminMode) parts.push(h('div', { class: 'note', text: run.pending
+    ? 'Ти редагуєш чужий забіг як адмін. У формі нові дані гравця, які чекають перевірки. Збереження затвердить їх разом з твоїми правками.'
+    : 'Ти редагуєш чужий забіг як адмін. Збереження публікується одразу.' }));
+  const status = h('div', { id: 'review-status' });
+  if (!adminMode && run.pending) status.append(pendingNote(run.pending_at));
+  if (!adminMode && !run.pending && run.review_note) {
+    status.append(h('div', { class: 'note', style: 'background:color-mix(in srgb, var(--danger) 15%, transparent)' },
+      '❌ ', h('b', { text: 'Адмін відхилив зміни: ' }), h('span', { text: run.review_note }), '. Виправ дані й надішли ще раз.'));
+  }
+  if (!isAdmin && !run.pending && !run.review_note) {
+    status.append(h('p', { class: 'small muted', text: 'Як це працює: заповни дані → «Надіслати на перевірку» → надішли скриншоти → адмін підтвердить, і дані з\'являться в загальній таблиці.' }));
+  }
+  parts.push(status);
   if (!skills.size && run.skills_count > 0) {
     parts.push(h('div', { class: 'note', text: 'Забіг імпортовано з Google-таблиці: там було ' + RR.plural(run.skills_count, 'навичка', 'навички', 'навичок') + ' на 10 рівні. Відміть конкретні навички нижче, і після збереження рахуватимуться саме вони.' }));
+  }
+  if (!Object.keys(src.outposts || {}).length && run.outposts_count > 0) {
+    parts.push(h('div', { class: 'note', text: 'За даними таблиці облаштовано аванпостів: ' + run.outposts_count + '. Відміть їх нижче (усі 5 вимог), і після збереження рахуватимуться саме вони.' }));
   }
 
   parts.push(h('div', { class: 'card' }, h('div', { id: 'preview' })));
@@ -126,12 +171,12 @@ function renderForm(me) {
   // Основне
   parts.push(h('div', { class: 'card' },
     h('label', { for: 'kills', text: 'Вбито зомбі' }),
-    intIn('kills', run.kills, 0, 100000000),
+    intIn('kills', src.kills, 0, 100000000),
     h('label', { text: 'Час виживання' }),
     h('div', { class: 'row' },
-      h('div', {}, h('div', { class: 'small muted', text: 'Роки' }), intIn('sy', run.surv_years, 0, 99)),
-      h('div', {}, h('div', { class: 'small muted', text: 'Місяці' }), intIn('sm', run.surv_months, 0, 11)),
-      h('div', {}, h('div', { class: 'small muted', text: 'Дні' }), intIn('sd', run.surv_days, 0, 31))),
+      h('div', {}, h('div', { class: 'small muted', text: 'Роки' }), intIn('sy', src.surv_years, 0, 99)),
+      h('div', {}, h('div', { class: 'small muted', text: 'Місяці' }), intIn('sm', src.surv_months, 0, 11)),
+      h('div', {}, h('div', { class: 'small muted', text: 'Дні' }), intIn('sd', src.surv_days, 0, 31))),
     h('label', { for: 'stream', text: 'Посилання на стрім (необов\'язково)' }),
     h('input', { type: 'url', id: 'stream', placeholder: 'https://twitch.tv/…', maxlength: 300, value: run.stream_url || '', oninput: () => { dirty = true; } }),
     h('label', { for: 'notes', text: 'Нотатки (необов\'язково)' }),
@@ -150,7 +195,7 @@ function renderForm(me) {
   parts.push(h('h2', {}, 'Аванпости · ', h('span', { id: 'op-count' })));
   parts.push(h('p', { class: 'small muted', text: 'Аванпост зараховується, тільки коли відмічені всі 5 вимог.' }));
   parts.push(h('div', { class: 'outposts' }, RR.OUTPOSTS.map(([k, name]) => {
-    const o = (run.outposts || {})[k] || {};
+    const o = (src.outposts || {})[k] || {};
     return h('div', { class: 'outpost', id: 'op-' + k },
       h('h3', { text: name }),
       RR.REQUIREMENTS.map(([rk, txt]) => h('label', { class: 'req' },
@@ -158,9 +203,12 @@ function renderForm(me) {
         h('span', { text: txt }))));
   })));
 
+  parts.push(screenshotsCard());
+
   // Кнопки
   const bar = h('div', { class: 'sticky-save' },
-    h('button', { type: 'button', class: 'primary', id: 'save', onclick: save, text: '💾 Зберегти' }));
+    h('button', { type: 'button', class: 'primary', id: 'save', onclick: save,
+      text: isAdmin ? '💾 Зберегти й опублікувати' : '📤 Надіслати на перевірку' }));
   if (!adminMode && run.status === 'active') {
     bar.append(h('button', { type: 'button', class: 'danger', onclick: rip, text: '🪦 Персонаж помер (Rip)' }));
   }
@@ -187,7 +235,8 @@ window.addEventListener('beforeunload', (e) => { if (dirty) { e.preventDefault()
   }
   try {
     const id = RR.param('id');
-    const isAdmin = ['admin', 'owner'].includes(me.role);
+    isAdmin = ['admin', 'owner'].includes(me.role);
+    settings = await RR.api.siteSettings().catch(() => ({}));
     if (id && isAdmin) {
       run = await RR.api.run(id);
       if (!run) throw new Error('Забіг не знайдено');

@@ -25,7 +25,7 @@ const main = document.getElementById('main');
 function render(run, others) {
   const skills = new Set(run.skills || []);
   const maxed = RR.skillsMaxed(run);
-  const done = RR.outpostsDone(run.outposts);
+  const done = RR.outpostsEff(run.outposts, run.outposts_count);
   const pct = RR.progress(run.kills, maxed, done);
   document.title = 'RatRace Tracker — ' + run.player_name;
 
@@ -65,6 +65,12 @@ function render(run, others) {
 
   // Аванпости
   parts.push(h('h2', { text: 'Аванпости' }));
+  if (!Object.keys(run.outposts || {}).length && run.outposts_count > 0) {
+    parts.push(h('div', { class: 'note', text: 'Відома лише кількість облаштованих аванпостів (' + run.outposts_count + '). Які саме, гравець відмітить на сайті.' }));
+  }
+  if (run.pending) {
+    parts.splice(4, 0, h('div', { class: 'note', text: '⏳ Гравець надіслав нові дані, вони чекають на перевірку адміном. Тут показано вже підтверджені дані.' }));
+  }
   parts.push(h('div', { class: 'outposts' }, RR.OUTPOSTS.map(([k, name]) => {
     const o = (run.outposts || {})[k] || {};
     const ok = RR.outpostDone(o);

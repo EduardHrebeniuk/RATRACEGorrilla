@@ -81,11 +81,21 @@ create unique index if not exists runs_one_active_per_user
   on public.runs (user_id) where status = 'active' and user_id is not null;
 create index if not exists runs_user_idx on public.runs (user_id);
 
+-- Додано 07.12.2026: перевірка даних адміном і правки з Google-таблиці
+alter table public.runs add column if not exists outposts_count integer not null default 0;  -- кількість аванпостів, якщо відома лише цифра (імпорт / таблиця)
+alter table public.runs add column if not exists pending        jsonb;        -- нові дані гравця, що чекають на перевірку
+alter table public.runs add column if not exists pending_at     timestamptz;  -- коли надіслано на перевірку
+alter table public.runs add column if not exists review_note    text;         -- причина відхилення (бачить гравець)
+do $$ begin
+  alter table public.runs add constraint runs_outposts_count_check check (outposts_count between 0 and 13);
+exception when duplicate_object then null; end $$;
+
 
 -- Службові налаштування (недоступні через API, лише для функцій бази):
 --   signup_answers — правильні відповіді на контрольне питання при реєстрації
 --                    (через кому, малими літерами). Задається в SQL Editor, у репозиторій НЕ комітиться.
 --   sync_token     — секрет для Google-таблиці стрімера; генерується автоматично.
+--   screenshots_url — посилання «куди надсилати скриншоти» (задає адмін в адмінці; бачать усі, хто увійшов).
 create table if not exists public.settings (
   key   text primary key,
   value text not null
@@ -116,6 +126,13 @@ returns integer language sql immutable set search_path = '' as $$
     and p_outposts -> k -> 'perimeter'   = 'true'::jsonb
     and p_outposts -> k -> 'water_power' = 'true'::jsonb
     and p_outposts -> k -> 'food_car'    = 'true'::jsonb
+$$;
+
+-- Аванпости з урахуванням імпорту: якщо галочок немає — береться відома кількість
+create or replace function public.outposts_effective(p_outposts jsonb, p_outposts_count integer)
+returns integer language sql immutable set search_path = '' as $$
+  select case when p_outposts <> '{}'::jsonb then public.outposts_done(p_outposts)
+              else coalesce(p_outposts_count, 0) end
 $$;
 
 create or replace function public.progress_pct(p_kills integer, p_skills integer, p_outposts integer)
@@ -220,6 +237,10 @@ begin
   if tg_op = 'UPDATE' and new.skills is distinct from old.skills then
     new.skills_count := cardinality(new.skills);
   end if;
+  -- гравець сам відмітив аванпости → кількість з імпорту / таблиці більше не потрібна
+  if tg_op = 'UPDATE' and new.outposts is distinct from old.outposts then
+    new.outposts_count := public.outposts_done(new.outposts);
+  end if;
   if new.user_id is not null then
     select p.nickname into new.player_name from public.profiles p where p.id = new.user_id;
   end if;
@@ -281,12 +302,12 @@ select
   r.is_streamer,
   r.kills,
   public.skills_maxed(r.skills, r.skills_count)                         as skills_maxed,
-  public.outposts_done(r.outposts)                                       as outposts_done,
+  public.outposts_effective(r.outposts, r.outposts_count)               as outposts_done,
   public.survival_text(r.surv_years, r.surv_months, r.surv_days)         as survival_text,
   r.surv_years * 365 + r.surv_months * 30 + r.surv_days                  as survival_days,
   public.progress_pct(r.kills,
                       public.skills_maxed(r.skills, r.skills_count),
-                      public.outposts_done(r.outposts))                  as progress_pct,
+                      public.outposts_effective(r.outposts, r.outposts_count)) as progress_pct,
   r.died_at,
   r.updated_at
 from public.runs r
@@ -309,4 +330,62 @@ begin
   return query
     select * from public.public_leaderboard
     order by status, is_streamer desc, progress_pct desc;
+end $$;
+
+
+-- ---------------------------------------------------------------------
+-- 8. Перевірка і застосування ігрових даних (для перевірки адміном)
+-- ---------------------------------------------------------------------
+
+-- Перевіряє й чистить дані з форми «Мій забіг». Повертає jsonb з полями:
+-- kills, skills, outposts, surv_years, surv_months, surv_days.
+create or replace function public.normalize_run_data(p jsonb)
+returns jsonb language plpgsql immutable set search_path = '' as $$
+declare
+  v_kills bigint; v_skills text[]; v_out jsonb := '{}'::jsonb; v_y int; v_m int; v_d int;
+  k text; o jsonb; r text; v_entry jsonb; v_any boolean;
+begin
+  if p is null or jsonb_typeof(p) <> 'object' then raise exception 'Немає даних'; end if;
+  v_kills := coalesce((p ->> 'kills')::bigint, 0);
+  if v_kills < 0 or v_kills > 100000000 then raise exception 'Неправильна кількість вбивств'; end if;
+  select coalesce(array_agg(distinct s order by s), '{}') into v_skills
+    from jsonb_array_elements_text(coalesce(p -> 'skills', '[]'::jsonb)) s;
+  if not v_skills <@ public.skill_keys() then raise exception 'Невідома навичка'; end if;
+  foreach k in array public.outpost_keys() loop
+    o := p -> 'outposts' -> k;
+    if o is null or jsonb_typeof(o) <> 'object' then continue; end if;
+    v_entry := '{}'::jsonb; v_any := false;
+    foreach r in array array['cleared','bed','perimeter','water_power','food_car'] loop
+      v_entry := v_entry || jsonb_build_object(r, coalesce(o -> r = 'true'::jsonb, false));
+      v_any := v_any or coalesce(o -> r = 'true'::jsonb, false);
+    end loop;
+    if v_any then v_out := v_out || jsonb_build_object(k, v_entry); end if;
+  end loop;
+  v_y := coalesce((p ->> 'surv_years')::int, 0);
+  v_m := coalesce((p ->> 'surv_months')::int, 0);
+  v_d := coalesce((p ->> 'surv_days')::int, 0);
+  if v_y not between 0 and 99 or v_m not between 0 and 11 or v_d not between 0 and 31 then
+    raise exception 'Неправильний час виживання';
+  end if;
+  return jsonb_build_object('kills', v_kills, 'skills', to_jsonb(v_skills), 'outposts', v_out,
+                            'surv_years', v_y, 'surv_months', v_m, 'surv_days', v_d);
+exception
+  when invalid_text_representation or numeric_value_out_of_range then
+    raise exception 'Неправильний формат числа';
+end $$;
+
+-- Записати перевірені дані в забіг (публікація) і очистити «на перевірці»
+create or replace function public.apply_run_data(p_run uuid, p jsonb)
+returns void language plpgsql security definer set search_path = '' as $$
+declare d jsonb := public.normalize_run_data(p);
+begin
+  update public.runs set
+    kills       = (d ->> 'kills')::int,
+    skills      = array(select jsonb_array_elements_text(d -> 'skills')),
+    outposts    = d -> 'outposts',
+    surv_years  = (d ->> 'surv_years')::int,
+    surv_months = (d ->> 'surv_months')::int,
+    surv_days   = (d ->> 'surv_days')::int,
+    pending = null, pending_at = null, review_note = null
+  where id = p_run;
 end $$;

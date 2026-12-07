@@ -82,12 +82,13 @@ RR.api = {
   async startRun() {
     return must(await RR.sb.rpc('start_run'));
   },
-  async saveRun(id, fields) {
-    const allowed = ['kills', 'skills', 'outposts', 'surv_years', 'surv_months', 'surv_days', 'stream_url', 'notes', 'player_name'];
-    const upd = {};
-    for (const k of allowed) if (k in fields) upd[k] = fields[k];
-    const rows = must(await RR.sb.from('runs').update(upd).eq('id', id).select('id'));
-    if (!rows || !rows.length) throw new Error('Немає прав змінювати цей забіг');
+  // Гравець: дані йдуть на перевірку. Адмін: публікуються одразу.
+  // Повертає 'pending' | 'published' | 'unchanged'.
+  async submitRun(id, data) {
+    return must(await RR.sb.rpc('submit_run', { p_run: id, p_data: data }));
+  },
+  async siteSettings() {
+    return must(await RR.sb.rpc('get_site_settings')) || {};
   },
   async ripRun() {
     return must(await RR.sb.rpc('rip_run'));
@@ -96,6 +97,19 @@ RR.api = {
   // ---------- Адмін ----------
   async adminUsers() {
     return must(await RR.sb.rpc('admin_list_users'));
+  },
+  async pendingCount() {
+    const rows = must(await RR.sb.from('runs').select('id').not('pending', 'is', null));
+    return rows.length;
+  },
+  async approve(runId) {
+    must(await RR.sb.rpc('admin_approve', { p_run: runId }));
+  },
+  async reject(runId, note) {
+    must(await RR.sb.rpc('admin_reject', { p_run: runId, p_note: note }));
+  },
+  async setSetting(key, value) {
+    must(await RR.sb.rpc('admin_set_setting', { p_key: key, p_value: value }));
   },
   async adminRuns() {
     return must(await RR.sb.from('runs').select('*').order('created_at', { ascending: true }));

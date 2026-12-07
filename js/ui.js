@@ -52,6 +52,9 @@ RR.timeAgo = function (iso) {
 const REQ_KEYS = () => RR.REQUIREMENTS.map((r) => r[0]);
 RR.outpostDone = (o) => !!o && REQ_KEYS().every((k) => o[k] === true);
 RR.outpostsDone = (outposts) => RR.OUTPOSTS.filter(([k]) => RR.outpostDone((outposts || {})[k])).length;
+// як у базі: якщо галочок аванпостів немає — береться кількість з імпорту / таблиці
+RR.outpostsEff = (outposts, count) => (outposts && Object.keys(outposts).length ? RR.outpostsDone(outposts) : count || 0);
+RR.runProgress = (run) => RR.progress(run.kills, RR.skillsMaxed(run), RR.outpostsEff(run.outposts, run.outposts_count));
 RR.skillsMaxed = (run) => (run.skills && run.skills.length ? run.skills.length : run.skills_count || 0);
 RR.progress = function (kills, skills, outposts) {
   const v = Math.min(Math.max(kills, 0), 1e6) / 1e6 * 50
@@ -102,7 +105,13 @@ RR.header = async function (active, requireLogin) {
   if (me) {
     nav.prepend(link('index.html', 'Таблиця', 'table'));
     nav.append(link('my-run.html', 'Мій забіг', 'my'));
-    if (['admin', 'owner'].includes(me.role) && !me.is_banned) nav.append(link('admin.html', 'Адмінка', 'admin'));
+    if (['admin', 'owner'].includes(me.role) && !me.is_banned) {
+      const a = link('admin.html', 'Адмінка', 'admin');
+      nav.append(a);
+      RR.api.pendingCount().then((n) => {
+        if (n) a.append(RR.h('span', { class: 'tag ban', title: 'Чекають на перевірку', text: String(n) }));
+      }).catch(() => {});
+    }
     nav.append(RR.h('span', { class: 'who', text: me.nickname }));
     nav.append(RR.h('a', {
       href: '#', text: 'Вийти',
