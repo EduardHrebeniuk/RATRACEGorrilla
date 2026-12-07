@@ -72,14 +72,37 @@ function pendingSection() {
   return wrap;
 }
 
+function moderationCard() {
+  const on = !!settings.moderation;
+  const status = h('p', {}, 'Зараз: ', h('b', { text: on ? '🟢 ввімкнено' : '⚪ вимкнено' }), on
+    ? ' — дані гравців з\'являються в таблиці тільки після затвердження адміном.'
+    : ' — гравці зберігають дані, і вони одразу з\'являються в таблиці.');
+  if (me.role !== 'owner') {
+    return h('div', { class: 'card' }, h('h3', { style: 'margin-top:0', text: 'Підтвердження через скриншот' }), status,
+      h('p', { class: 'small muted', text: 'Вмикає й вимикає тільки owner.' }));
+  }
+  return h('div', { class: 'card' },
+    h('h3', { style: 'margin-top:0', text: 'Підтвердження через скриншот' }),
+    status,
+    h('p', { class: 'small muted', text: 'Коли ввімкнено: гравець натискає «Надіслати на перевірку», бачить кнопку для скриншотів, а адміни затверджують дані в розділі «На перевірці». Твої дані й дані адмінів публікуються одразу в будь-якому режимі.' }),
+    h('button', { class: on ? 'small' : 'small primary', id: 'moderation-toggle',
+      text: on ? 'Вимкнути підтвердження' : 'Увімкнути підтвердження',
+      onclick: () => {
+        if (!confirm(on ? 'Вимкнути підтвердження? Гравці знову зберігатимуть дані одразу в таблицю. Те, що вже чекає на перевірку, залишиться в черзі.'
+                        : 'Увімкнути підтвердження через скриншот? Нові дані гравців з\'являтимуться в таблиці тільки після затвердження.')) return;
+        act(() => RR.api.setSetting('moderation', on ? 'off' : 'on'), on ? 'Підтвердження вимкнено' : 'Підтвердження ввімкнено');
+      } }));
+}
+
 function settingsSection() {
   const inp = h('input', { type: 'url', id: 'shots-url', placeholder: 'https://drive.google.com/…', value: settings.screenshots_url || '' });
   return [
     h('h2', { text: '⚙️ Налаштування' }),
+    moderationCard(),
     h('div', { class: 'card' },
       h('label', { for: 'shots-url', text: 'Куди гравці надсилають скриншоти (Google Диск або Google Форма)' }),
       inp,
-      h('p', { class: 'small muted', text: 'Це посилання відкриває кнопка «📁 Відкрити Google Диск» на сторінці «Мій забіг». Якщо поле порожнє, гравцям буде лише підказка надсилати скриншоти стрімеру в особисті.' }),
+      h('p', { class: 'small muted', text: 'Це посилання відкриває кнопка «📁 Відкрити Google Диск» на сторінці «Мій забіг» (видно, коли підтвердження ввімкнене). Якщо поле порожнє, гравцям буде лише підказка надсилати скриншоти стрімеру в особисті.' }),
       h('button', { class: 'small', text: 'Зберегти посилання', onclick: () => act(() => RR.api.setSetting('screenshots_url', inp.value), 'Посилання збережено') })),
   ];
 }

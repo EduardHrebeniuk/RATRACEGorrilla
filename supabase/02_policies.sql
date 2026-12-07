@@ -223,8 +223,15 @@ end $$;
 -- 6. Надіслати дані забігу / перевірка адміном
 -- ---------------------------------------------------------------------
 
--- Гравець: ігрові дані йдуть «на перевірку» (pending), посилання і нотатки — одразу.
--- Адмін: усе публікується одразу. Повертає 'pending' | 'published' | 'unchanged'.
+-- Чи ввімкнене «Підтвердження через скриншот» (перемикає тільки owner; за замовчуванням вимкнене)
+create or replace function public.moderation_on()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select coalesce((select value = 'on' from public.settings where key = 'moderation'), false)
+$$;
+
+-- Підтвердження ввімкнене: ігрові дані гравця йдуть «на перевірку» (pending).
+-- Вимкнене, або це адмін: усе публікується одразу. Посилання і нотатки — завжди одразу.
+-- Повертає 'pending' | 'published' | 'unchanged'.
 create or replace function public.submit_run(p_run uuid, p_data jsonb)
 returns text language plpgsql security definer set search_path = '' as $$
 declare
@@ -243,7 +250,7 @@ begin
     notes      = nullif(btrim(coalesce(p_data ->> 'notes', '')), '')
   where id = p_run;
 
-  if v_admin then
+  if v_admin or not public.moderation_on() then
     perform public.apply_run_data(p_run, d);
     return 'published';
   end if;
@@ -286,7 +293,8 @@ end $$;
 create or replace function public.get_site_settings()
 returns jsonb language sql stable security definer set search_path = '' as $$
   select jsonb_build_object(
-    'screenshots_url', (select value from public.settings where key = 'screenshots_url'))
+    'screenshots_url', (select value from public.settings where key = 'screenshots_url'),
+    'moderation', public.moderation_on())
 $$;
 
 create or replace function public.admin_set_setting(p_key text, p_value text)
@@ -294,7 +302,15 @@ returns void language plpgsql security definer set search_path = '' as $$
 declare v text := nullif(btrim(coalesce(p_value, '')), '');
 begin
   if not public.is_admin() then raise exception 'Тільки для адмінів'; end if;
-  if p_key not in ('screenshots_url') then raise exception 'Це налаштування змінювати не можна'; end if;
+  if p_key not in ('screenshots_url', 'moderation') then raise exception 'Це налаштування змінювати не можна'; end if;
+  -- перемикач підтвердження — тільки owner
+  if p_key = 'moderation' then
+    if public.my_role() is distinct from 'owner' then raise exception 'Тільки для owner'; end if;
+    if v is null or v not in ('on', 'off') then raise exception 'Значення: on або off'; end if;
+    insert into public.settings (key, value) values ('moderation', v)
+    on conflict (key) do update set value = excluded.value;
+    return;
+  end if;
   if v is null then
     delete from public.settings where key = p_key;
     return;
@@ -366,7 +382,7 @@ revoke execute on function
   public.submit_run(uuid, jsonb), public.admin_approve(uuid), public.admin_reject(uuid, text),
   public.get_site_settings(), public.admin_set_setting(text, text),
   public.sync_update_cell(text, uuid, text, text),
-  public.normalize_run_data(jsonb), public.apply_run_data(uuid, jsonb)
+  public.normalize_run_data(jsonb), public.apply_run_data(uuid, jsonb), public.moderation_on()
   from public, anon, authenticated;
 
 grant execute on function public.nickname_available(text), public.signup_answer_ok(text),

@@ -96,6 +96,7 @@ exception when duplicate_object then null; end $$;
 --                    (через кому, малими літерами). Задається в SQL Editor, у репозиторій НЕ комітиться.
 --   sync_token     — секрет для Google-таблиці стрімера; генерується автоматично.
 --   screenshots_url — посилання «куди надсилати скриншоти» (задає адмін в адмінці; бачать усі, хто увійшов).
+--   moderation      — 'on' | 'off': «Підтвердження через скриншот» (перемикає тільки owner; немає рядка = off).
 create table if not exists public.settings (
   key   text primary key,
   value text not null
