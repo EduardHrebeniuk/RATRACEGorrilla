@@ -12,6 +12,7 @@
   <script src="js/data.js"></script>
   <script src="js/api.js"></script>
   <script src="js/ui.js"></script>
+  <script src="js/save-reader.js"></script>
 </head>
 <body>
 <main id="main">
@@ -117,6 +118,79 @@ async function rip() {
   }
 }
 
+// ---------- сейв гри ----------
+function saveCard() {
+  const input = h('input', { type: 'file', id: 'save-file', accept: '.db', style: 'display:none', onchange: () => {
+    const f = input.files[0];
+    input.value = '';
+    if (f) loadSave(f);
+  } });
+  return h('div', { class: 'card', id: 'save-card' },
+    h('h2', { style: 'margin-top:0', text: '📂 Заповнити з сейву гри' }),
+    h('p', { class: 'small', text: 'Можна заповнити все вручну нижче, а можна завантажити файл сейву: сайт сам підставить вбивства, час виживання й навички на 10 рівні. Аванпости в сейві персонажа не зберігаються, їх відміть вручну.' }),
+    h('p', {}, input, h('button', { type: 'button', id: 'save-pick', onclick: () => input.click(), text: '📂 Завантажити сейв (players.db)' })),
+    h('details', { class: 'small muted' },
+      h('summary', { text: 'Де знайти файл?' }),
+      h('p', {}, 'Вийди з гри в головне меню (так гра запише свіжі дані), потім відкрий папку ',
+        h('code', { text: 'C:\\Users\\<ім\'я>\\Zomboid\\Saves\\<режим>\\<назва світу>\\' }), ' і вибери файл ', h('b', { text: 'players.db' }), '.'),
+      h('p', { text: 'Файл не завантажується на сервер: він читається прямо в браузері.' })),
+    h('div', { id: 'save-result' }));
+}
+
+async function loadSave(file) {
+  const out = document.getElementById('save-result');
+  const btn = document.getElementById('save-pick');
+  btn.disabled = true;
+  out.replaceChildren(h('p', { class: 'small muted', text: 'Читаю файл…' }));
+  try {
+    const chars = await RR.readSaveFile(file);
+    if (chars.length === 1) return applySave(chars[0]);
+    out.replaceChildren(h('p', { text: 'У сейві кілька персонажів. Вибери свого:' }),
+      h('p', {}, chars.map((c) => h('button', { type: 'button', class: 'small', style: 'margin:0 6px 6px 0',
+        text: c.name + (c.dead ? ' (мертвий)' : ''), onclick: () => applySave(c) }))));
+  } catch (e) {
+    out.replaceChildren(h('div', { class: 'note', text: '⚠ ' + (e.message || String(e)) }));
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function applySave(c) {
+  const out = document.getElementById('save-result');
+  const curKills = Math.floor(Number(document.getElementById('kills').value) || 0);
+  if (c.kills != null && c.kills < curKills &&
+      !confirm('У сейві вбивств менше (' + RR.fmtInt(c.kills) + '), ніж зараз у формі (' + RR.fmtInt(curKills) + '). Це точно твій поточний персонаж? Підставити дані із сейву?')) {
+    out.replaceChildren();
+    return;
+  }
+  const lines = [], warn = [];
+  if (c.kills != null) {
+    document.getElementById('kills').value = c.kills;
+    lines.push('Вбито зомбі: ' + RR.fmtInt(c.kills));
+  } else warn.push('Не вдалося прочитати вбивства — введи їх вручну.');
+  if (c.hours != null) {
+    const t = RR.hoursToSurvival(c.hours);
+    document.getElementById('sy').value = t.years;
+    document.getElementById('sm').value = t.months;
+    document.getElementById('sd').value = t.days;
+    lines.push('Час виживання: ' + RR.survivalText(t.years, t.months, t.days));
+  } else warn.push('Не вдалося прочитати час виживання — введи його вручну.');
+  if (c.levels) {
+    const m = RR.maxedSkills(c.levels);
+    for (const box of document.querySelectorAll('input[data-skill]')) box.checked = m.keys.includes(box.dataset.skill);
+    const names = RR.SKILL_GROUPS.flatMap((g) => g.skills).filter(([k]) => m.keys.includes(k)).map(([, en]) => en);
+    lines.push('Навички на 10 рівні: ' + (names.length ? names.length + ' (' + names.join(', ') + ')' : '0'));
+    if (m.unknown.length) warn.push('Сайт не знає таких навичок із сейву: ' + m.unknown.join(', ') + '. Перевір навички вручну.');
+  } else warn.push('Не вдалося прочитати навички — відміть їх вручну.');
+  if (c.dead) warn.push('Цей персонаж у сейві мертвий.');
+  changed();
+  out.replaceChildren(h('div', { class: 'note' },
+    h('b', { text: '✅ Підставлено із сейву (' + c.name + ')' }),
+    h('ul', { style: 'margin:6px 0' }, lines.map((l) => h('li', { text: l }))),
+    warn.map((w) => h('p', { class: 'small', text: '⚠ ' + w })),
+    h('p', { class: 'small', text: 'Перевір числа, відміть аванпости й натисни кнопку збереження внизу.' })));
+}
+
 function pendingNote(at) {
   return h('div', { class: 'note' }, '⏳ ', h('b', { text: 'На перевірці' }), ' (надіслано ' + RR.timeAgo(at) + '). ',
     'У загальній таблиці поки старі дані: вони оновляться, коли адмін підтвердить. Надішли скриншоти (кнопка внизу), щоб перевірка пройшла швидше. Можеш і далі змінювати дані, тоді на перевірку піде нова версія.');
@@ -167,6 +241,7 @@ function renderForm(me) {
   }
 
   parts.push(h('div', { class: 'card' }, h('div', { id: 'preview' })));
+  parts.push(saveCard());
 
   // Основне
   parts.push(h('div', { class: 'card' },
