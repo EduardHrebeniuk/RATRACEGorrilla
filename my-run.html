@@ -173,7 +173,10 @@ function applySave(c) {
     document.getElementById('sy').value = t.years;
     document.getElementById('sm').value = t.months;
     document.getElementById('sd').value = t.days;
-    lines.push('Час виживання: ' + RR.survivalText(t.years, t.months, t.days));
+    const short = c.hours < 24
+      ? ' (' + (c.hours < 1 ? Math.round(c.hours * 60) + ' ігрових хв' : Math.floor(c.hours) + ' ігрових год') + ')'
+      : '';
+    lines.push('Час виживання: ' + RR.survivalText(t.years, t.months, t.days) + short);
   } else warn.push('Не вдалося прочитати час виживання — введи його вручну.');
   if (c.levels) {
     const m = RR.maxedSkills(c.levels);
