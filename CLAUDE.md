@@ -272,18 +272,18 @@ RATRACEGorrilla/
 | # | Хто | Крок | Статус |
 |---|---|---|---|
 | 1 | Едуард | Акаунт на supabase.com (Sign in with GitHub) | ✅ зроблено |
-| 2 | Едуард | New project: назва `ratrace`, регіон Europe (Central EU, Frankfurt), план Free; пароль бази згенерувати й зберегти в себе. GitHub не підключати. Data access: ✅ Enable Data API, ☐ Grant API access automatically (доступи видає наш SQL), ✅ Enable RLS automatically | ☐ |
-| 3 | Едуард | Authentication → Sign In / Providers → Email → **вимкнути Confirm email** | ☐ |
-| 4 | Едуард | Передати Claude Project URL і Publishable / anon key | ☐ |
+| 2 | Едуард | ✅ Створено: проєкт `ratraceGO`, ref `zmggnsmnrbbvvyxgnngw`, регіон eu-west-1. (План був: назва `ratrace`, регіон Europe (Central EU, Frankfurt), план Free; пароль бази згенерувати й зберегти в себе. GitHub не підключати. Data access: ✅ Enable Data API, ☐ Grant API access automatically (доступи видає наш SQL), ✅ Enable RLS automatically) | ✅ |
+| 3 | Едуард | Authentication → Sign In / Providers → **вимкнути Confirm email** (перемикач на сторінці Sign In / Providers, не у вікні Email) | ✅ `mailer_autoconfirm = true` |
+| 4 | Едуард | Передати Claude Project URL і Publishable / anon key | ✅ у `js/config.js` |
 | 5 | Едуард | Створити публічний репозиторій і дати Claude доступ | ✅ `RATRACEGorrilla` |
 | 6 | Claude | `supabase/01_schema.sql` + `02_policies.sql` (таблиці, тригери, view, RLS, захист ролей) | ✅ 07.12.2026, перевірено на локальному Postgres 16 |
-| 7 | Едуард | Запустити 01 і 02 у SQL Editor | ☐ |
+| 7 | Едуард | Запустити 01 і 02 у SQL Editor | ✅ 07.12.2026 Claude запустив 01, 02, 03 через Management API |
 | 8 | Claude | Фронтенд: загальна таблиця, сторінка гравця, вхід/реєстрація | ☐ |
 | 9 | Claude | «Мій забіг»: навички, аванпости, кнопка Rip | ☐ |
 | 10 | Claude | Адмін-панель: бан, ролі, стрімер, приховати, прив'язка імпорту | ☐ |
 | 11 | Claude | Пуш на GitHub; Едуард вмикає Pages | ☐ |
 | 12 | Едуард | Зареєструватися на сайті і запустити `04_make_owner.sql` | ☐ |
-| 13 | Claude + Едуард | `03_import.sql`: перенести поточних гравців; перевірити відсотки з таблицею | Файл готовий ✅, запускає Едуард |
+| 13 | Claude + Едуард | `03_import.sql`: перенести поточних гравців; перевірити відсотки з таблицею | ✅ імпортовано, відсотки збіглися |
 | 14 | Claude | `google-sheets/sync.gs` + інструкція для стрімера | ☐ |
 | 15 | Едуард / стрімер | Вставити скрипт у таблицю, поставити тригер на 10 хв | ☐ |
 | 16 | Claude | Фінальна перевірка за критеріями з розділу 13 | ☐ |
@@ -349,3 +349,10 @@ RATRACEGorrilla/
 
 ### Як тестувати SQL
 Локальний Postgres 16 (`/usr/lib/postgresql/16/bin`) + імітація Supabase: ролі `anon`/`authenticated`, схема `auth` з `auth.users(id, email, raw_user_meta_data)` і `auth.uid()` з `current_setting('request.jwt.claim.sub')`. 27 сценаріїв (гість, гравець, забанений, admin, owner, спроби зламу) пройдено 07.12.2026; відсотки імпорту збіглися з таблицею до 4-го знака.
+
+### Підключення до Supabase (07.12.2026)
+- Проєкт `ratraceGO`, URL `https://zmggnsmnrbbvvyxgnngw.supabase.co`, publishable key у `js/config.js`.
+- Claude має доступ через Supabase Management API: Едуард зберіг Personal access token у Network secrets середовища Claude для `api.supabase.com` (у код і чат токен не потрапляє). SQL запускається `POST https://api.supabase.com/v1/projects/zmggnsmnrbbvvyxgnngw/database/query` з `{"query": "..."}`; налаштування входу — `GET/PATCH .../config/auth`; перевірка безпеки — `GET .../advisors/security`. Токен тимчасовий: якщо 401 — попросити Едуарда створити новий.
+- Мережа хмарної сесії Claude не пускає на `*.supabase.co` напряму, тому права ролей перевіряються через SQL: `begin; set local role anon; ...; rollback;`.
+- Security Advisor дає лише WARN `*_security_definer_function_executable` для наших RPC — це очікувано: функції навмисно викликаються з сайту і всередині самі перевіряють права. ERROR немає.
+- `nickname_available` перевіряє тільки зареєстровані профілі, не імпортовані забіги: хтось може зареєструватися з ніком імпортованого гравця. Адмін вирішує при прив'язці забігу.
